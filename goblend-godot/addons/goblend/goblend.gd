@@ -28,6 +28,7 @@ var ext_goblend_convert_importer_mesh := GLTFDocumentExtensionEXTGoblendConvertI
 var ext_goblend_object := GLTFDocumentExtensionEXTGoblendObject.new()
 var ext_goblend_general := GLTFDocumentExtensionEXTGoblendGeneral.new()
 var ext_goblend_curve := GLTFDocumentExtensionEXTGoblendCurve.new()
+var ext_goblend_camera := GLTFDocumentExtensionEXTGoblendCamera.new()
 
 func _enter_tree():
 	GLTFDocument.register_gltf_document_extension(ext_goblend_physics_attribute)
@@ -39,6 +40,7 @@ func _enter_tree():
 	GLTFDocument.register_gltf_document_extension(ext_goblend_object)
 	GLTFDocument.register_gltf_document_extension(ext_goblend_general)
 	GLTFDocument.register_gltf_document_extension(ext_goblend_curve)
+	GLTFDocument.register_gltf_document_extension(ext_goblend_camera)
 
 
 func _exit_tree():
@@ -51,6 +53,7 @@ func _exit_tree():
 	GLTFDocument.unregister_gltf_document_extension(ext_goblend_object)
 	GLTFDocument.unregister_gltf_document_extension(ext_goblend_general)
 	GLTFDocument.unregister_gltf_document_extension(ext_goblend_curve)
+	GLTFDocument.unregister_gltf_document_extension(ext_goblend_camera)
 
 static func log_msg(message: String, type := "INFO"):
 	var msg := type + ": " + message

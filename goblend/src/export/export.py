@@ -156,9 +156,13 @@ def prep_for_export(
                 new_layer = gltf_object.render_layers.add()
                 new_layer.value = int(layer)
 
-    # finally also add lights and curves
+    # finally also add lights, curves and cameras
     for obj in cast(bpy.types.Scene, bpy.context.scene).objects:
-        if (obj.type == "LIGHT" or obj.type == "CURVE") and not obj.hide_render and obj.library is None:
+        if (
+            (obj.type == "LIGHT" or obj.type == "CURVE" or obj.type == "CAMERA")
+            and not obj.hide_render
+            and obj.library is None
+        ):
             obj.hide_set(False)
             obj.select_set(True)
 
@@ -227,6 +231,7 @@ def export(
         export_animation_mode="NLA_TRACKS",
         export_pointer_animation=True,
         export_convert_animation_pointer=True,
+        export_cameras=True,
         use_active_scene=True,
         # this always exports the active vertex color if it exists
         # we need this because a color attribute node deeply nested in a shader node tree

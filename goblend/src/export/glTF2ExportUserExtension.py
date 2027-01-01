@@ -42,6 +42,7 @@ goblend_godot_scene = "EXT_goblend_godot_scene"
 goblend_animation = "EXT_goblend_animation"
 goblend_object = "EXT_goblend_object"
 goblend_curve = "EXT_goblend_curve"
+goblend_camera = "EXT_goblend_camera"
 godot_single_root = "GODOT_single_root"
 
 
@@ -141,6 +142,13 @@ class CurveObject(TypedDict):
 
 class GoblendCurveExt(TypedDict):
     curves: list[CurveObject]
+
+
+class GoblendCameraExt(TypedDict):
+    ortho_scale: float | None
+    shift_x: float
+    shift_y: float
+    aspect_ratio: float
 
 
 # this class is special, it is used to add a gltf extension
@@ -457,6 +465,10 @@ def _gather_node_hook(self: glTF2ExportUserExtension, gltf2_object: "Node", blen
         export_curve(self, gltf2_object, blender_object)
         return
 
+    if blender_object.type == "CAMERA":
+        export_camera(self, gltf2_object, blender_object)
+        return
+
     is_light = gltf2_object.extensions and "KHR_lights_punctual" in gltf2_object.extensions
 
     if gltf2_object.extensions is None:
@@ -529,6 +541,35 @@ def godot_coords(vec: Vector) -> list[float]:
     return [vec[0], vec[2], -vec[1]]
 
 
+def godot_rotation(obj: bpy.types.Object) -> list[float]:
+    from io_scene_gltf2.blender.com import gltf2_blender_math
+
+    rotation = None
+    if obj.rotation_mode == "QUATERNION":
+        rotation = [a for a in obj.rotation_quaternion]
+    elif obj.rotation_mode == "AXIS_ANGLE":
+        rotation = [
+            a
+            for a in Quaternion(
+                cast(list[float], obj.rotation_axis_angle)[1:], cast(list[float], obj.rotation_axis_angle)[0]
+            )
+        ]
+    else:
+        rotation = [a for a in obj.rotation_euler.to_quaternion()]
+    rot = [rotation[0], rotation[1], rotation[3], -rotation[2]]
+    rot[0], rot[1], rot[2], rot[3] = (
+        gltf2_blender_math.round_if_near(rot[0], 1.0),
+        gltf2_blender_math.round_if_near(rot[1], 0.0),
+        gltf2_blender_math.round_if_near(rot[2], 0.0),
+        gltf2_blender_math.round_if_near(rot[3], 0.0),
+    )
+    if rot[0] != 1.0 or rot[1] != 0.0 or rot[2] != 0.0 or rot[3] != 0.0:
+        rotation = [rot[1], rot[2], rot[3], rot[0]]
+    else:
+        rotation = [0.0, 0.0, 0.0, 1.0]
+    return rotation
+
+
 def export_curve(self: glTF2ExportUserExtension, gltf2_object: "Node", blender_object: bpy.types.Object) -> None:
     curve = cast(bpy.types.Curve, blender_object.data)
     splines = curve.splines
@@ -568,6 +609,26 @@ def export_curve(self: glTF2ExportUserExtension, gltf2_object: "Node", blender_o
     gltf2_object.extensions[goblend_curve] = self.Extension(name=goblend_curve, extension=ext, required=False)
 
 
+def export_camera(self: glTF2ExportUserExtension, gltf2_object: "Node", blender_object: bpy.types.Object) -> None:
+    camera = cast(bpy.types.Camera, blender_object.data)
+    type_of_cam = camera.type
+    shift_x = camera.shift_x
+    shift_y = camera.shift_y
+    render = cast(bpy.types.Scene, bpy.context.scene).render
+    width = render.resolution_x * render.pixel_aspect_x
+    height = render.resolution_y * render.pixel_aspect_y
+    ext: GoblendCameraExt = {
+        "ortho_scale": None,
+        "shift_x": shift_x,
+        "shift_y": shift_y,
+        "aspect_ratio": width / height,
+    }
+    if type_of_cam == "ORTHO":
+        scale = camera.ortho_scale
+        ext["ortho_scale"] = scale
+    gltf2_object.extensions[goblend_camera] = self.Extension(name=goblend_camera, extension=ext, required=False)
+
+
 def _get_middle_point(shapes: list["Node"]) -> list[float]:
     if len(shapes) == 0:
         return [0.0, 0.0, 0.0]
@@ -593,6 +654,7 @@ def _get_middle_point(shapes: list["Node"]) -> list[float]:
     return [(xmin + xmax) / 2, (ymin + ymax) / 2, (zmin + zmax) / 2]
 
 
+# rotation passed here has to already be converted
 def _create_node(
     name: str,
     extensions: dict[str, "Extension"] = {},
@@ -600,21 +662,6 @@ def _create_node(
     rotation: list[float] | None = None,
 ) -> "Node":
     from io_scene_gltf2.io.com import gltf2_io
-    from io_scene_gltf2.blender.com import gltf2_blender_math
-
-    # convert rotation to use y up
-    if rotation:
-        rot = [rotation[0], rotation[1], rotation[3], -rotation[2]]
-        rot[0], rot[1], rot[2], rot[3] = (
-            gltf2_blender_math.round_if_near(rot[0], 1.0),
-            gltf2_blender_math.round_if_near(rot[1], 0.0),
-            gltf2_blender_math.round_if_near(rot[2], 0.0),
-            gltf2_blender_math.round_if_near(rot[3], 0.0),
-        )
-        if rot[0] != 1.0 or rot[1] != 0.0 or rot[2] != 0.0 or rot[3] != 0.0:
-            rotation = [rot[1], rot[2], rot[3], rot[0]]
-        else:
-            rotation = None
 
     return gltf2_io.Node(
         name=name,
@@ -632,6 +679,7 @@ def _create_node(
     )
 
 
+# rotation passed here has to already be converted
 def _create_physics_body(
     self: glTF2ExportUserExtension,
     type: str | None,
@@ -756,18 +804,6 @@ def _create_shape_node(
 ) -> "Node":
     # swap y and z as godot uses y for up/down
     translation = [obj.location[0], obj.location[2], -obj.location[1]]
-    rotation = None
-    if obj.rotation_mode == "QUATERNION":
-        rotation = [a for a in obj.rotation_quaternion]
-    elif obj.rotation_mode == "AXIS_ANGLE":
-        rotation = [
-            a
-            for a in Quaternion(
-                cast(list[float], obj.rotation_axis_angle)[1:], cast(list[float], obj.rotation_axis_angle)[0]
-            )
-        ]
-    else:
-        rotation = [a for a in obj.rotation_euler.to_quaternion()]
     return _create_physics_body(
-        self, None, shape, obj.name, is_area_shape=is_area_shape, translation=translation, rotation=rotation
+        self, None, shape, obj.name, is_area_shape=is_area_shape, translation=translation, rotation=godot_rotation(obj)
     )
